@@ -542,8 +542,8 @@ final class ScheduleViewModel: ObservableObject {
     }
 
     @discardableResult
-    func addTask(at index: Int, category: TaskCategory) -> TaskItem? {
-        let newTask = TaskItem(categoryID: category.id, startIndex: index, duration: 1)
+    func addTask(at index: Int, category: TaskCategory, duration: Int = 1) -> TaskItem? {
+        let newTask = TaskItem(categoryID: category.id, startIndex: index, duration: duration)
         guard canPlace(start: index, duration: newTask.duration) else { return nil }
         mutateTasks { tasks in
             tasks.append(newTask)
@@ -718,12 +718,13 @@ final class ScheduleViewModel: ObservableObject {
 
     @discardableResult
     func scheduleFocusAtCurrentTime(_ focus: FocusItem, referenceDate: Date = Date()) -> TaskItem? {
+        let duration = 20 / Self.blockMinutes
         if focus.kind != .project {
             guard let current = self.focus(with: focus.id),
                   !isFocusDone(current), current.taskIDs.isEmpty,
-                  let startIndex = nextAvailableStart(after: referenceDate) else { return nil }
+                  let startIndex = nextAvailableStart(after: referenceDate, duration: duration) else { return nil }
             let category = current.proposedCategoryID.flatMap { self.category(for: $0) } ?? Self.quickFocusCategory
-            let task = TaskItem(categoryID: category.id, startIndex: startIndex, duration: 1, focusID: current.id)
+            let task = TaskItem(categoryID: category.id, startIndex: startIndex, duration: duration, focusID: current.id)
             mutateTasks { tasks in
                 tasks.append(task)
                 tasks.sort { $0.startIndex < $1.startIndex }
@@ -733,8 +734,8 @@ final class ScheduleViewModel: ObservableObject {
         guard let categoryID = focus.proposedCategoryID,
               let category = category(for: categoryID) else { return nil }
         print("[ScheduleViewModel] Scheduling focus using category id: \(categoryID)")
-        guard let startIndex = nextAvailableStart(after: referenceDate) else { return nil }
-        guard let newTask = addTask(at: startIndex, category: category) else { return nil }
+        guard let startIndex = nextAvailableStart(after: referenceDate, duration: duration) else { return nil }
+        guard let newTask = addTask(at: startIndex, category: category, duration: duration) else { return nil }
         assignFocus(focus, to: newTask)
         return task(with: newTask.id)
     }
@@ -1618,14 +1619,10 @@ final class ScheduleViewModel: ObservableObject {
         }
     }
 
-    private func nextAvailableStart(after date: Date) -> Int? {
-        guard totalBlocks > 0 else { return nil }
+    private func nextAvailableStart(after date: Date, duration: Int) -> Int? {
         guard var candidate = blockIndex(for: date) else { return nil }
-        if let overlapping = taskOccupying(block: candidate) {
-            candidate = overlapping.startIndex + overlapping.duration
-        }
-        while candidate < totalBlocks {
-            if canPlace(start: candidate, duration: 1) {
+        while candidate <= totalBlocks - duration {
+            if canPlace(start: candidate, duration: duration) {
                 return candidate
             }
             if let blocking = taskOccupying(block: candidate) {
