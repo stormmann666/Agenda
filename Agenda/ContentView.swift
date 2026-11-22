@@ -137,7 +137,9 @@ struct DayTimelineView: View {
                             VStack(spacing: 8) {
                                 ForEach(viewModel.pendingQuickFocuses) { focus in
                                     QuickFocusRow(focus: focus, viewModel: viewModel) {
-                                        scheduleError = "No hay un hueco disponible para este focus."
+                                        if viewModel.scheduleFocusAtCurrentTime(focus) == nil {
+                                            scheduleError = "No hay un hueco disponible para este focus."
+                                        }
                                     }
                                 }
                             }
@@ -1177,7 +1179,7 @@ private extension Color {
 private struct QuickFocusRow: View {
     let focus: FocusItem
     @ObservedObject var viewModel: ScheduleViewModel
-    let onSchedulingFailure: () -> Void
+    let onSchedule: () -> Void
 
     var body: some View {
         let done = viewModel.isFocusDone(focus)
@@ -1204,11 +1206,7 @@ private struct QuickFocusRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    Button {
-                        if viewModel.scheduleFocusAtCurrentTime(focus) == nil {
-                            onSchedulingFailure()
-                        }
-                    } label: {
+                    Button(action: onSchedule) {
                         Image(systemName: "calendar.badge.plus")
                             .padding(6)
                     }
@@ -1217,6 +1215,64 @@ private struct QuickFocusRow: View {
                 }
             }
         }
+    }
+}
+
+private struct ManualFocusScheduleView: View {
+    let focus: FocusItem
+    @ObservedObject var viewModel: ScheduleViewModel
+    let onScheduled: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var minutes = ScheduleViewModel.defaultManualFocusMinutes
+    @State private var schedulingFailed = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 8) {
+                Text(focus.name)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                Picker("Duración", selection: $minutes) {
+                    let range = ScheduleViewModel.manualFocusMinuteRange
+                    ForEach(Array(stride(from: range.lowerBound, through: range.upperBound,
+                                         by: ScheduleViewModel.blockMinutes)), id: \.self) { value in
+                        Text("\(value) min").tag(value)
+                    }
+                }
+                .pickerStyle(.wheel)
+                .onChange(of: minutes) { _, _ in schedulingFailed = false }
+
+                if schedulingFailed {
+                    Text("No se ha podido añadir este focus con la duración elegida.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .padding()
+            .navigationTitle("Añadir a la agenda")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancelar", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Añadir") {
+                        guard let current = viewModel.focus(with: focus.id),
+                              !viewModel.isFocusDone(current),
+                              viewModel.scheduleFocusAtCurrentTime(current, minutes: minutes) != nil else {
+                            schedulingFailed = true
+                            return
+                        }
+                        onScheduled()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
@@ -1479,6 +1535,7 @@ struct FocusManagerView: View {
     @FocusState private var hoursFieldFocused: Bool
     @State private var focusSortMode: FocusSortMode = .defaultOrder
     @State private var focusActionMessage: String?
+    @State private var focusToSchedule: FocusItem?
     @State private var recentlyScheduledFocusID: UUID?
     @State private var showingPriorityAdjuster = false
     @State private var showingSchedulePreview = false
@@ -1730,6 +1787,13 @@ struct FocusManagerView: View {
                                   maximumConsecutiveFocusTypes: $maximumConsecutiveFocusTypes,
                                   breakMinutes: $breakMinutes)
             }
+            .sheet(item: $focusToSchedule) { focus in
+                ManualFocusScheduleView(focus: focus, viewModel: viewModel) {
+                    if focus.kind == .project {
+                        showFocusScheduled(focus.id)
+                    }
+                }
+            }
             .alert("Focus", isPresented: Binding(
                 get: { focusActionMessage != nil },
                 set: { newValue in
@@ -1858,24 +1922,31 @@ struct FocusManagerView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-        }
-        .contentShape(Rectangle())
-        .padding(.vertical, 6)
-        .listRowBackground(indicatorColor.opacity(0.12))
-        .overlay(alignment: .topTrailing) {
             if recentlyScheduledFocusID == focus.id {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title3)
                     .foregroundColor(.green)
                     .padding(6)
-                    .transition(.scale)
+                    .accessibilityLabel("Añadido a la agenda")
+            } else {
+                Button {
+                    openFocusDurationPicker(for: focus)
+                } label: {
+                    Image(systemName: "calendar.badge.plus")
+                        .padding(6)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Añadir \(focus.name) a la agenda")
             }
         }
+        .contentShape(Rectangle())
+        .padding(.vertical, 6)
+        .listRowBackground(indicatorColor.opacity(0.12))
         .onTapGesture(count: 2) {
             editingFocus = focus
         }
         .onLongPressGesture(minimumDuration: 0.45) {
-            handleFocusQuickSchedule(focus)
+            openFocusDurationPicker(for: focus)
         }
     }
 
@@ -1910,7 +1981,7 @@ struct FocusManagerView: View {
     private func quickFocusRows(_ focuses: [FocusItem]) -> some View {
         ForEach(focuses) { focus in
             QuickFocusRow(focus: focus, viewModel: viewModel) {
-                focusActionMessage = "No hay un hueco disponible para este focus."
+                focusToSchedule = focus
             }
             .contentShape(Rectangle())
             .contextMenu {
@@ -2041,21 +2112,20 @@ struct FocusManagerView: View {
         }
     }
 
-    private func handleFocusQuickSchedule(_ focus: FocusItem) {
+    private func openFocusDurationPicker(for focus: FocusItem) {
         guard let proposedID = focus.proposedCategoryID,
               viewModel.category(for: proposedID) != nil else {
             focusActionMessage = "Este focus necesita un tipo propuesto antes de poder crear un box."
             return
         }
-        if viewModel.scheduleFocusAtCurrentTime(focus) == nil {
-            focusActionMessage = "No hay espacio disponible ahora mismo para añadir este focus al horario."
-        } else {
-            focusActionMessage = nil
-            recentlyScheduledFocusID = focus.id
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                if recentlyScheduledFocusID == focus.id {
-                    recentlyScheduledFocusID = nil
-                }
+        focusToSchedule = focus
+    }
+
+    private func showFocusScheduled(_ focusID: UUID) {
+        recentlyScheduledFocusID = focusID
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            if recentlyScheduledFocusID == focusID {
+                recentlyScheduledFocusID = nil
             }
         }
     }

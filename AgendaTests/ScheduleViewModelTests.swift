@@ -419,6 +419,31 @@ final class ScheduleViewModelTests: XCTestCase {
         XCTAssertEqual(quickTask.duration * ScheduleViewModel.blockMinutes, 20)
     }
 
+    func testManuallyScheduledFocusesUseTheSelectedDuration() throws {
+        let suite = "AgendaTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let viewModel = ScheduleViewModel(defaults: defaults, focusService: nil, categoryService: CategoryServiceStub())
+        let category = TaskCategory(name: "Trabajo", colorHex: "#3366FF")
+        viewModel.categories = [category]
+        viewModel.tasks = [makeTask(start: 2, duration: 1)]
+        let project = viewModel.addFocus(name: "Proyecto", proposedCategoryID: category.id)
+        let quickFocus = viewModel.addFocus(name: "Llamar al proveedor", kind: .once)
+        let start = viewModel.date(for: 0)
+        let lastBlock = viewModel.date(for: viewModel.totalBlocks - 1)
+
+        XCTAssertNil(viewModel.scheduleFocusAtCurrentTime(project, minutes: 7, referenceDate: start))
+        XCTAssertNil(viewModel.scheduleFocusAtCurrentTime(project, minutes: 90, referenceDate: lastBlock))
+        XCTAssertEqual(viewModel.tasks.count, 1)
+
+        let projectTask = try XCTUnwrap(viewModel.scheduleFocusAtCurrentTime(project, minutes: 90, referenceDate: start))
+        let quickTask = try XCTUnwrap(viewModel.scheduleFocusAtCurrentTime(quickFocus, minutes: 5, referenceDate: start))
+        XCTAssertEqual(projectTask.startIndex, 3)
+        XCTAssertEqual(projectTask.duration * ScheduleViewModel.blockMinutes, 90)
+        XCTAssertEqual(quickTask.startIndex, 0)
+        XCTAssertEqual(quickTask.duration * ScheduleViewModel.blockMinutes, 5)
+    }
+
     @MainActor
     func testDailyQuickFocusReturnsAfterDayChangeAndKeepsHistoryOnReload() async throws {
         let suite = "DailyQuickFocus-\(UUID().uuidString)"

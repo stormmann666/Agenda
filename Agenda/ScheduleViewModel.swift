@@ -301,6 +301,8 @@ private struct FocusScheduleCandidate {
 
 final class ScheduleViewModel: ObservableObject {
     static let blockMinutes = 5
+    static let defaultManualFocusMinutes = 20
+    static let manualFocusMinuteRange = blockMinutes...90
     private let categoryService: TaskCategoryRemoteService
     static var blocksPerHour: Int { max(1, 60 / blockMinutes) }
     private static let appGroupID = "group.com.antoniomunoz.Agenda"
@@ -717,8 +719,11 @@ final class ScheduleViewModel: ObservableObject {
     }
 
     @discardableResult
-    func scheduleFocusAtCurrentTime(_ focus: FocusItem, referenceDate: Date = Date()) -> TaskItem? {
-        let duration = 20 / Self.blockMinutes
+    func scheduleFocusAtCurrentTime(_ focus: FocusItem,
+                                    minutes: Int = ScheduleViewModel.defaultManualFocusMinutes,
+                                    referenceDate: Date = Date()) -> TaskItem? {
+        guard Self.manualFocusMinuteRange.contains(minutes), minutes.isMultiple(of: Self.blockMinutes) else { return nil }
+        let duration = minutes / Self.blockMinutes
         if focus.kind != .project {
             guard let current = self.focus(with: focus.id),
                   !isFocusDone(current), current.taskIDs.isEmpty,
