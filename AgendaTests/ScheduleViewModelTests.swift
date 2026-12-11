@@ -384,7 +384,7 @@ final class ScheduleViewModelTests: XCTestCase {
         let viewModel = ScheduleViewModel(defaults: defaults, focusService: nil)
         let existing = viewModel.addFocus(name: "Tarea existente", kind: .once)
 
-        viewModel.importQuickFocuses(from: "Llamar al proveedor\r\n\r\n  Revisar la caja (SIEMPRE).  \nGuardar siempre el recibo\nRevisar casisiempre\nsiempre")
+        viewModel.importFocuses(from: "Llamar al proveedor\r\n\r\n  Revisar la caja (SIEMPRE).  \nGuardar siempre el recibo\nRevisar casisiempre\nsiempre")
 
         let reloaded = ScheduleViewModel(defaults: defaults, focusService: nil)
         XCTAssertEqual(reloaded.focuses.first?.id, existing.id)
@@ -395,39 +395,51 @@ final class ScheduleViewModelTests: XCTestCase {
         XCTAssertEqual(reloaded.focuses.map(\.kind), [.once, .once, .daily, .once, .once])
     }
 
-    func testImportedQuickFocusKeepsItsDurationAfterReload() throws {
+    @MainActor
+    func testPhotoImportCreatesProjectsWithEstimatedMinutesAndDefaultPriority() async throws {
         let suite = "QuickFocusDuration-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let viewModel = ScheduleViewModel(defaults: defaults, focusService: nil, categoryService: CategoryServiceStub())
-        viewModel.importQuickFocuses(from: """
-        Llamar al proveedor 45 min
+        viewModel.importFocuses(from: """
+        Revisar facturas 180 min
         Revisar la caja 30 minutos (SIEMPRE).
         Guardar el recibo
         Leer 17 min
         """)
 
         let reloaded = ScheduleViewModel(defaults: defaults, focusService: nil, categoryService: CategoryServiceStub())
-        XCTAssertEqual(reloaded.focuses.map(\.name), ["Llamar al proveedor", "Revisar la caja", "Guardar el recibo", "Leer"])
-        XCTAssertEqual(reloaded.focuses.map(\.kind), [.once, .daily, .once, .once])
-        XCTAssertEqual(reloaded.focuses.map(\.expectedMinutes), [45, 30, nil, 17])
-        XCTAssertEqual(reloaded.focuses.map { reloaded.preferredManualScheduleMinutes(for: $0) }, [45, 30, 20, 20])
+        await reloaded.refreshFocusesFromRemote()
+        let projects = reloaded.focuses.filter { $0.kind == .project }
+        XCTAssertEqual(projects.map(\.name), ["Revisar facturas", "Leer"])
+        XCTAssertEqual(projects.map(\.expectedMinutes), [180, 17])
+        XCTAssertEqual(projects.map(\.actualMinutes), [0, 0])
+        XCTAssertEqual(projects.map(\.priority), [1, 1])
+        XCTAssertTrue(projects.allSatisfy { $0.proposedCategoryID == nil })
+        XCTAssertEqual(reloaded.pendingQuickFocuses.map(\.kind), [.daily, .once])
+        XCTAssertEqual(reloaded.pendingQuickFocuses.map(\.expectedMinutes), [30, nil])
 
         reloaded.tasks = []
-        let focus = try XCTUnwrap(reloaded.focuses.first)
-        let task = try XCTUnwrap(reloaded.scheduleFocusAtCurrentTime(focus, referenceDate: reloaded.dayStart))
+        var focus = try XCTUnwrap(projects.first)
+        let category = TaskCategory(name: "Administración", colorHex: "#3366FF")
+        reloaded.categories = [category]
+        focus.proposedCategoryID = category.id
+        reloaded.updateFocus(focus)
+        let task = try XCTUnwrap(reloaded.scheduleFocusAtCurrentTime(focus, minutes: 45, referenceDate: reloaded.dayStart))
         XCTAssertEqual(task.focusID, focus.id)
-        XCTAssertEqual(task.duration * ScheduleViewModel.blockMinutes, 45)
+        XCTAssertEqual(task.categoryID, category.id)
+        reloaded.toggleCompletion(for: task)
+        XCTAssertEqual(reloaded.focus(with: focus.id)?.actualMinutes, 45)
+        XCTAssertEqual(reloaded.focus(with: focus.id)?.priority, 1)
     }
 
-    func testImportedQuickFocusAccumulatesSessionsAcrossDaysUntilItReachesItsTarget() throws {
+    func testPreviouslyImportedQuickFocusAccumulatesSessionsAcrossDaysUntilItReachesItsTarget() throws {
         let suite = "QuickFocusSessions-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let viewModel = ScheduleViewModel(defaults: defaults, focusService: nil, categoryService: CategoryServiceStub())
         viewModel.tasks = []
-        viewModel.importQuickFocuses(from: "revisa facturas 180 min")
-        let focus = try XCTUnwrap(viewModel.focuses.first)
+        let focus = viewModel.addFocus(name: "revisa facturas", expectedMinutes: 180, kind: .once)
         XCTAssertEqual(focus.name, "revisa facturas")
         XCTAssertEqual(focus.kind, .once)
         XCTAssertEqual(focus.expectedMinutes, 180)

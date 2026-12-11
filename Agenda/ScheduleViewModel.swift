@@ -675,9 +675,16 @@ final class ScheduleViewModel: ObservableObject {
         }
     }
 
-    func importQuickFocuses(from text: String) {
+    func importFocuses(from text: String) {
         let importedFocuses = QuickFocusImportLine.parse(text).map { line in
-            FocusItem(name: line.name, expectedMinutes: line.minutes, kind: line.isDaily ? .daily : .once)
+            let kind = line.kind
+            let id = UUID()
+            return FocusItem(id: kind == .project ? focusService.canonicalFocusID(for: id) : id,
+                             name: line.name,
+                             expectedMinutes: line.minutes,
+                             actualMinutes: kind == .project ? 0 : nil,
+                             priority: kind == .project ? 1 : 0,
+                             kind: kind)
         }
         guard !importedFocuses.isEmpty else { return }
         mutateFocuses { $0.append(contentsOf: importedFocuses) }

@@ -1632,7 +1632,7 @@ struct FocusManagerView: View {
             }
             .sheet(isPresented: $showingPhotoImport) {
                 QuickFocusPhotoImportView { text in
-                    viewModel.importQuickFocuses(from: text)
+                    viewModel.importFocuses(from: text)
                 }
             }
             .sheet(isPresented: $showingAddFocus) {
@@ -1796,6 +1796,7 @@ struct FocusManagerView: View {
                     focusEditHours = focus.expectedMinutes.map { String($0) } ?? ""
                     focusEditActualMinutes = String(focus.actualMinutes ?? 0)
                     focusEditProposedCategoryID = focus.proposedCategoryID
+                    focusEditPriority = focus.priority
                 }
                 .onDisappear {
                     resetEditFocusState()
@@ -2072,21 +2073,8 @@ struct FocusManagerView: View {
     }
 
     private func estimationLabel(for focus: FocusItem) -> String {
-        let expectedHours = focus.expectedMinutes.map { $0 / 60 }
-        let actualMinutes = focus.actualMinutes ?? 0
-        let actualHours = actualMinutes / 60
-        let actualMinutesRemainder = actualMinutes % 60
-        let actualText: String
-        if actualMinutes > 0 {
-            actualText = " · Empleado: \(actualHours)h \(actualMinutesRemainder)m"
-        } else {
-            actualText = " · Empleado: 0h"
-        }
-        if let expectedHours = expectedHours {
-            return "Estimado: \(expectedHours) h\(actualText)"
-        } else {
-            return "Sin estimación\(actualText)"
-        }
+        let estimate = focus.expectedMinutes.map { "Estimado: \($0) min" } ?? "Sin estimación"
+        return "\(estimate) · Empleado: \(focus.actualMinutes ?? 0) min"
     }
 
     private func priorityLabel(for focus: FocusItem) -> String {

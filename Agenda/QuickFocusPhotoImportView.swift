@@ -28,7 +28,8 @@ struct QuickFocusPhotoImportView: View {
 
     var body: some View {
         let tasks = QuickFocusImportLine.parse(recognizedText)
-        let dailyCount = tasks.filter(\.isDaily).count
+        let projectCount = tasks.filter { $0.kind == .project }.count
+        let dailyCount = tasks.filter { $0.kind == .daily }.count
 
         NavigationStack {
             Form {
@@ -54,7 +55,7 @@ struct QuickFocusPhotoImportView: View {
                             .foregroundStyle(.red)
                     }
                 } footer: {
-                    Text("Escribe una tarea por línea. «Revisar facturas 180 min» guarda un objetivo total de 180 minutos. Añade «siempre» al final para repetirla cada día.")
+                    Text("Escribe un focus por línea. «Revisar facturas 180 min» importa un proyecto con 180 minutos estimados. Añade «siempre» al final para repetirlo cada día.")
                 }
 
                 Section {
@@ -65,7 +66,7 @@ struct QuickFocusPhotoImportView: View {
                 } header: {
                     Text("Revisa el texto antes de importar")
                 } footer: {
-                    Text("\(tasks.count - dailyCount) de una vez · \(dailyCount) diarias")
+                    Text("\(projectCount) proyectos · \(tasks.count - projectCount - dailyCount) de una vez · \(dailyCount) diarios")
                 }
             }
             .navigationTitle("Importar tareas")

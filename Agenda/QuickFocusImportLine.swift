@@ -5,6 +5,11 @@ struct QuickFocusImportLine {
     let isDaily: Bool
     let minutes: Int?
 
+    var kind: FocusKind {
+        if isDaily { return .daily }
+        return minutes == nil ? .once : .project
+    }
+
     static func parse(_ text: String) -> [Self] {
         text.split(whereSeparator: \.isNewline).compactMap { rawLine in
             let line = rawLine.trimmingCharacters(in: .whitespaces)
