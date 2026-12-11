@@ -1568,6 +1568,9 @@ struct FocusManagerView: View {
     }
 
     var body: some View {
+        let pendingQuickFocuses = viewModel.pendingQuickFocuses
+        let oneTimeFocuses = pendingQuickFocuses.filter { $0.kind == .once }
+        let dailyFocuses = pendingQuickFocuses.filter { $0.kind == .daily }
         NavigationStack {
             List {
                 Section {
@@ -1582,9 +1585,14 @@ struct FocusManagerView: View {
                     }
                 }
 
-                if !viewModel.pendingQuickFocuses.isEmpty {
-                    Section("Hoy") {
-                        quickFocusRows(viewModel.pendingQuickFocuses)
+                if !oneTimeFocuses.isEmpty {
+                    Section("De una vez") {
+                        quickFocusRows(oneTimeFocuses)
+                    }
+                }
+                if !dailyFocuses.isEmpty {
+                    Section("Diarios") {
+                        quickFocusRows(dailyFocuses)
                     }
                 }
                 if !viewModel.completedQuickFocusesToday.isEmpty {
@@ -1592,7 +1600,7 @@ struct FocusManagerView: View {
                         quickFocusRows(viewModel.completedQuickFocusesToday)
                     }
                 }
-                if filteredFocuses.isEmpty && viewModel.pendingQuickFocuses.isEmpty && viewModel.completedQuickFocusesToday.isEmpty {
+                if filteredFocuses.isEmpty && pendingQuickFocuses.isEmpty && viewModel.completedQuickFocusesToday.isEmpty {
                     ContentUnavailableView("No hay focuses pendientes", systemImage: "target", description: Text("Marca o añade nuevos focuses para verlos aquí."))
                 } else if !filteredFocuses.isEmpty {
                     focusListContent

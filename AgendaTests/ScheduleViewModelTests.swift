@@ -426,9 +426,9 @@ final class ScheduleViewModelTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let viewModel = ScheduleViewModel(defaults: defaults, focusService: nil, categoryService: CategoryServiceStub())
         viewModel.tasks = []
-        viewModel.importQuickFocuses(from: "Revisar facturas 180min")
+        viewModel.importQuickFocuses(from: "revisa facturas 180 min")
         let focus = try XCTUnwrap(viewModel.focuses.first)
-        XCTAssertEqual(focus.name, "Revisar facturas")
+        XCTAssertEqual(focus.name, "revisa facturas")
         XCTAssertEqual(focus.kind, .once)
         XCTAssertEqual(focus.expectedMinutes, 180)
         XCTAssertEqual(viewModel.preferredManualScheduleMinutes(for: focus), 20)
@@ -463,6 +463,9 @@ final class ScheduleViewModelTests: XCTestCase {
         reloaded.toggleQuickFocus(completed)
         let reopened = try XCTUnwrap(reloaded.pendingQuickFocuses.first)
         XCTAssertEqual(reloaded.completedQuickFocusMinutes(for: reopened), 165)
+        reloaded.toggleCompletion(for: last)
+        reloaded.endCurrentDay()
+        XCTAssertTrue(reloaded.pendingQuickFocuses.isEmpty)
     }
 
     func testOneTimeQuickFocusUsesOneBoxAndCanBeReopened() throws {
