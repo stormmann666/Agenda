@@ -80,7 +80,8 @@ struct BlockNotification {
 
 extension ScheduleViewModel {
     var blockAlerts: [BlockAlert] {
-        tasks.compactMap { task in
+        guard !isPaused else { return [] }
+        return tasks.compactMap { task in
             guard !task.isCompleted, task.duration > 0 else { return nil }
             let focusName = task.focusID.flatMap { focus(with: $0)?.name.split(whereSeparator: \.isNewline).first }
             let name = focusName.map(String.init) ?? category(for: task.categoryID)?.name ?? "Tarea de Agenda"
@@ -100,6 +101,7 @@ final class BlockAlertScheduler: NSObject, UNUserNotificationCenterDelegate {
     private let log = Logger(subsystem: "com.ams.Agenda2", category: "BlockAlerts")
     private var pending: (alerts: [BlockAlert], enabled: Bool)?
     private var isSynchronizing = false
+    private var alertsEnabled = false
 
     override init() {
         super.init()
@@ -107,6 +109,7 @@ final class BlockAlertScheduler: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func update(_ alerts: [BlockAlert], enabled: Bool) {
+        alertsEnabled = enabled
         pending = (alerts, enabled)
         guard !isSynchronizing else { return }
         isSynchronizing = true
@@ -133,7 +136,9 @@ final class BlockAlertScheduler: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        notification.request.identifier.hasPrefix(BlockNotification.identifierPrefix) ? [.banner, .sound, .list] : []
+        guard notification.request.identifier.hasPrefix(BlockNotification.identifierPrefix),
+              await alertsEnabled else { return [] }
+        return [.banner, .sound, .list]
     }
 
     private func synchronize(_ alerts: [BlockAlert], enabled: Bool) async {
@@ -162,6 +167,10 @@ final class BlockAlertScheduler: NSObject, UNUserNotificationCenterDelegate {
         guard pending == nil else { return }
         let existingIDs = Set(existing.map(\.identifier))
         let blockIDs = Set(existingIDs.filter { $0.hasPrefix(BlockNotification.identifierPrefix) })
+        if alerts.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: Array(blockIDs))
+            return
+        }
         let upcoming = BlockNotification.upcoming(for: alerts, after: Date(),
                                                   nativeAlarmIDs: nativeAlarmIDs, existingIDs: blockIDs,
                                                   liveActivityIDs: liveActivityIDs)

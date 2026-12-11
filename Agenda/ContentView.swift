@@ -48,7 +48,7 @@ struct ContentView: View {
             }
         }
         .onChange(of: viewModel.blockAlerts) { _, _ in updateBlockAlerts() }
-        .onChange(of: blockAlertsEnabled) { _, _ in updateBlockAlerts() }
+        .onChange(of: shouldScheduleBlockAlerts) { _, _ in updateBlockAlerts() }
         .onReceive(dayTimer) { date in
             if scenePhase == .active {
                 viewModel.advanceDayIfNeeded(at: date)
@@ -61,8 +61,12 @@ struct ContentView: View {
         }
     }
 
+    private var shouldScheduleBlockAlerts: Bool {
+        blockAlertsEnabled && !viewModel.isPaused
+    }
+
     private func updateBlockAlerts() {
-        AgendaApp.blockAlertScheduler.update(viewModel.blockAlerts, enabled: blockAlertsEnabled)
+        AgendaApp.blockAlertScheduler.update(viewModel.blockAlerts, enabled: shouldScheduleBlockAlerts)
     }
 }
 
@@ -281,7 +285,7 @@ struct DayTimelineView: View {
                     Menu {
                         Toggle("Avisar al empezar y terminar cada bloque", isOn: $blockAlertsEnabled)
                     } label: {
-                        Image(systemName: blockAlertsEnabled ? "bell.fill" : "bell.slash")
+                        Image(systemName: blockAlertsEnabled && !viewModel.isPaused ? "bell.fill" : "bell.slash")
                     }
                     .accessibilityLabel("Avisos de bloques")
                 }

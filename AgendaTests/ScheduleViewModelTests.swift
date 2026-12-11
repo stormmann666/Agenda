@@ -313,6 +313,25 @@ final class ScheduleViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.blockAlerts.isEmpty)
     }
 
+    func testPauseSuppressesBlockAlertsUntilResumeAtTheNewTimes() throws {
+        let task = makeTask(start: 2, duration: 3)
+        let (viewModel, cleanup) = makeViewModel(tasks: [task])
+        defer { cleanup() }
+        let original = try XCTUnwrap(viewModel.blockAlerts.first)
+        let startedAt = viewModel.date(for: task.startIndex)
+
+        viewModel.startPause(at: startedAt)
+        XCTAssertTrue(viewModel.blockAlerts.isEmpty)
+        viewModel.updatePause(at: startedAt.addingTimeInterval(10 * 60))
+        XCTAssertTrue(viewModel.blockAlerts.isEmpty)
+
+        viewModel.resumeSchedule(at: startedAt.addingTimeInterval(15 * 60))
+        let resumed = try XCTUnwrap(viewModel.blockAlerts.first)
+        XCTAssertNotEqual(resumed.id, original.id)
+        XCTAssertEqual(resumed.start, viewModel.date(for: 5))
+        XCTAssertEqual(resumed.end, viewModel.date(for: 8))
+    }
+
     func testBlockAlarmUsesRemainingTimeOnceTheTaskHasStarted() {
         let start = Date(timeIntervalSinceReferenceDate: 3_600)
         let end = start.addingTimeInterval(1_800)
