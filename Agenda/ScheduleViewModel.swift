@@ -137,6 +137,11 @@ struct FocusItem: Identifiable, Codable, Hashable {
     let kind: FocusKind
     var completions: [FocusCompletion]
 
+    var quickFocusTargetMinutes: Int? {
+        guard kind != .project, let expectedMinutes, expectedMinutes > 0 else { return nil }
+        return expectedMinutes
+    }
+
     init(id: UUID = UUID(),
          name: String,
          expectedMinutes: Int? = nil,
@@ -303,6 +308,10 @@ final class ScheduleViewModel: ObservableObject {
     static let blockMinutes = 5
     static let defaultManualFocusMinutes = 20
     static let manualFocusMinuteRange = blockMinutes...90
+
+    static func isValidManualFocusDuration(_ minutes: Int) -> Bool {
+        manualFocusMinuteRange.contains(minutes) && minutes.isMultiple(of: blockMinutes)
+    }
     private let categoryService: TaskCategoryRemoteService
     static var blocksPerHour: Int { max(1, 60 / blockMinutes) }
     private static let appGroupID = "group.com.antoniomunoz.Agenda"
@@ -668,7 +677,7 @@ final class ScheduleViewModel: ObservableObject {
 
     func importQuickFocuses(from text: String) {
         let importedFocuses = QuickFocusImportLine.parse(text).map { line in
-            FocusItem(name: line.name, kind: line.isDaily ? .daily : .once)
+            FocusItem(name: line.name, expectedMinutes: line.minutes, kind: line.isDaily ? .daily : .once)
         }
         guard !importedFocuses.isEmpty else { return }
         mutateFocuses { $0.append(contentsOf: importedFocuses) }
@@ -720,14 +729,16 @@ final class ScheduleViewModel: ObservableObject {
 
     @discardableResult
     func scheduleFocusAtCurrentTime(_ focus: FocusItem,
-                                    minutes: Int = ScheduleViewModel.defaultManualFocusMinutes,
+                                    minutes: Int? = nil,
                                     referenceDate: Date = Date()) -> TaskItem? {
-        guard Self.manualFocusMinuteRange.contains(minutes), minutes.isMultiple(of: Self.blockMinutes) else { return nil }
-        let duration = minutes / Self.blockMinutes
         if focus.kind != .project {
             guard let current = self.focus(with: focus.id),
-                  !isFocusDone(current), current.taskIDs.isEmpty,
-                  let startIndex = nextAvailableStart(after: referenceDate, duration: duration) else { return nil }
+                  !isFocusDone(current), pendingQuickFocusTask(for: current) == nil else { return nil }
+            let minutes = minutes ?? preferredManualScheduleMinutes(for: current)
+            guard Self.isValidManualFocusDuration(minutes),
+                  minutes <= maximumManualScheduleMinutes(for: current) else { return nil }
+            let duration = minutes / Self.blockMinutes
+            guard let startIndex = nextAvailableStart(after: referenceDate, duration: duration) else { return nil }
             let category = current.proposedCategoryID.flatMap { self.category(for: $0) } ?? Self.quickFocusCategory
             let task = TaskItem(categoryID: category.id, startIndex: startIndex, duration: duration, focusID: current.id)
             mutateTasks { tasks in
@@ -736,6 +747,9 @@ final class ScheduleViewModel: ObservableObject {
             }
             return task
         }
+        let minutes = minutes ?? Self.defaultManualFocusMinutes
+        guard Self.isValidManualFocusDuration(minutes) else { return nil }
+        let duration = minutes / Self.blockMinutes
         guard let categoryID = focus.proposedCategoryID,
               let category = category(for: categoryID) else { return nil }
         print("[ScheduleViewModel] Scheduling focus using category id: \(categoryID)")
@@ -764,9 +778,10 @@ final class ScheduleViewModel: ObservableObject {
             guard !isFocusDone(focus) else { return nil }
             let proposedCategory = focus.proposedCategoryID.flatMap { category(for: $0) }
             if focus.kind != .project {
-                guard focus.taskIDs.isEmpty, !tasks.contains(where: { $0.focusID == focus.id }) else { return nil }
+                guard pendingQuickFocusTask(for: focus) == nil else { return nil }
                 let category = proposedCategory ?? Self.quickFocusCategory
-                return FocusScheduleCandidate(focus: focus, categoryID: category.id, remainingBlocks: maximumBlocks)
+                let sessionBlocks = min(remainingQuickFocusBlocks(for: focus) ?? maximumBlocks, maximumBlocks)
+                return FocusScheduleCandidate(focus: focus, categoryID: category.id, remainingBlocks: sessionBlocks)
             }
             guard focus.priority > 0 else { return nil }
             guard let category = proposedCategory ?? (oneSessionPerRound ? Self.quickFocusCategory : nil) else {
@@ -996,13 +1011,13 @@ final class ScheduleViewModel: ObservableObject {
               focusScheduleFits(proposals, from: referenceDate, avoiding: avoidedTimeRanges) else { return false }
         var newTasks: [TaskItem] = []
         var createdByFocus: [UUID: [UUID]] = [:]
-        var scheduledFocusIDs = Set(tasks.compactMap(\.focusID))
+        var scheduledFocusIDs = Set(tasks.lazy.filter { !$0.isCompleted }.compactMap(\.focusID))
 
         for proposal in proposals.sorted(by: { $0.startIndex < $1.startIndex }) {
             guard let focus = focus(with: proposal.focusID), !isFocusDone(focus),
                   category(for: proposal.categoryID) != nil else { return false }
             if focus.kind != .project {
-                guard focus.taskIDs.isEmpty,
+                guard proposal.duration <= (remainingQuickFocusBlocks(for: focus) ?? totalBlocks),
                       scheduledFocusIDs.insert(focus.id).inserted else { return false }
             }
             let task = TaskItem(categoryID: proposal.categoryID,
@@ -1052,11 +1067,39 @@ final class ScheduleViewModel: ObservableObject {
     }
 
     func isFocusDone(_ focus: FocusItem) -> Bool {
-        switch focus.kind {
-        case .project: focus.isCompleted == true
-        case .once: !focus.completions.isEmpty
-        case .daily: focus.completions.contains { $0.day == dayStart }
+        if focus.kind == .project { return focus.isCompleted == true }
+        if let target = focus.quickFocusTargetMinutes {
+            return completedQuickFocusMinutes(for: focus) >= target
         }
+        return focus.kind == .once ? !focus.completions.isEmpty : focus.completions.contains { $0.day == dayStart }
+    }
+
+    func completedQuickFocusMinutes(for focus: FocusItem) -> Int {
+        focus.completions.lazy
+            .filter { focus.kind == .once || $0.day == self.dayStart }
+            .reduce(0) { $0 + $1.minutes }
+    }
+
+    private func remainingQuickFocusBlocks(for focus: FocusItem) -> Int? {
+        guard let target = focus.quickFocusTargetMinutes else { return nil }
+        let remaining = max(0, target - completedQuickFocusMinutes(for: focus))
+        let (blocks, remainder) = remaining.quotientAndRemainder(dividingBy: Self.blockMinutes)
+        return blocks + (remainder == 0 ? 0 : 1)
+    }
+
+    func maximumManualScheduleMinutes(for focus: FocusItem) -> Int {
+        let maximum = Self.manualFocusMinuteRange.upperBound
+        guard let remaining = remainingQuickFocusBlocks(for: focus) else { return maximum }
+        return min(maximum / Self.blockMinutes, remaining) * Self.blockMinutes
+    }
+
+    func preferredManualScheduleMinutes(for focus: FocusItem) -> Int {
+        let preferred = focus.quickFocusTargetMinutes.flatMap { Self.isValidManualFocusDuration($0) ? $0 : nil }
+        return min(preferred ?? Self.defaultManualFocusMinutes, maximumManualScheduleMinutes(for: focus))
+    }
+
+    func pendingQuickFocusTask(for focus: FocusItem) -> TaskItem? {
+        tasks.first { $0.focusID == focus.id && !$0.isCompleted }
     }
 
     var pendingQuickFocuses: [FocusItem] {
@@ -1065,28 +1108,29 @@ final class ScheduleViewModel: ObservableObject {
 
     var completedQuickFocusesToday: [FocusItem] {
         focuses.filter { focus in
-            focus.kind != .project && focus.completions.contains { $0.day == dayStart }
+            focus.kind != .project && isFocusDone(focus) && focus.completions.contains { $0.day == dayStart }
         }
     }
 
     func canAssignQuickFocus(_ focus: FocusItem, to task: TaskItem) -> Bool {
-        task.focusID == focus.id || (!task.isCompleted && !isFocusDone(focus) && focus.taskIDs.isEmpty)
+        task.focusID == focus.id || (!task.isCompleted && !isFocusDone(focus) && pendingQuickFocusTask(for: focus) == nil)
     }
 
     func toggleQuickFocus(_ focus: FocusItem) {
         guard let current = self.focus(with: focus.id), current.kind != .project else { return }
-        let completion = current.completions.first { $0.day == dayStart }
-        if let completion {
+        if isFocusDone(current), let completion = current.completions.last(where: { $0.day == dayStart }) {
             if let taskID = completion.taskID, let task = task(with: taskID), task.isCompleted {
                 toggleCompletion(for: task)
             } else {
                 var updated = current
-                updated.completions.removeAll { $0.day == dayStart }
+                if let index = updated.completions.lastIndex(of: completion) {
+                    updated.completions.remove(at: index)
+                }
                 updateFocus(updated)
             }
-        } else if let taskID = current.taskIDs.first, let task = task(with: taskID), !task.isCompleted {
+        } else if let task = pendingQuickFocusTask(for: current) {
             toggleCompletion(for: task)
-        } else {
+        } else if current.quickFocusTargetMinutes == nil {
             recordQuickFocusCompletion(current, task: nil)
         }
     }

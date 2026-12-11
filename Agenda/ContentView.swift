@@ -1187,6 +1187,7 @@ private struct QuickFocusRow: View {
 
     var body: some View {
         let done = viewModel.isFocusDone(focus)
+        let pendingTask = viewModel.pendingQuickFocusTask(for: focus)
         HStack {
             Button {
                 viewModel.toggleQuickFocus(focus)
@@ -1196,16 +1197,22 @@ private struct QuickFocusRow: View {
                     .padding(6)
             }
             .buttonStyle(.plain)
+            .disabled(!done && focus.quickFocusTargetMinutes != nil && pendingTask == nil)
             .accessibilityLabel(done ? "Deshacer \(focus.name)" : "Completar \(focus.name)")
             VStack(alignment: .leading) {
                 Text(focus.name)
                 Text(focus.kind.title)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if let target = focus.quickFocusTargetMinutes {
+                    Text("\(viewModel.completedQuickFocusMinutes(for: focus)) de \(target) min")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if !done {
-                if let id = focus.taskIDs.first, let task = viewModel.task(with: id) {
+                if let task = pendingTask {
                     Text(viewModel.label(for: task.startIndex))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -1228,8 +1235,15 @@ private struct ManualFocusScheduleView: View {
     let onScheduled: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var minutes = ScheduleViewModel.defaultManualFocusMinutes
+    @State private var minutes: Int
     @State private var schedulingFailed = false
+
+    init(focus: FocusItem, viewModel: ScheduleViewModel, onScheduled: @escaping () -> Void) {
+        self.focus = focus
+        self.viewModel = viewModel
+        self.onScheduled = onScheduled
+        _minutes = State(initialValue: viewModel.preferredManualScheduleMinutes(for: focus))
+    }
 
     var body: some View {
         NavigationStack {
@@ -1238,9 +1252,9 @@ private struct ManualFocusScheduleView: View {
                     .font(.headline)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-                Picker("Duración", selection: $minutes) {
-                    let range = ScheduleViewModel.manualFocusMinuteRange
-                    ForEach(Array(stride(from: range.lowerBound, through: range.upperBound,
+                Picker("Duración del bloque", selection: $minutes) {
+                    let maximum = viewModel.maximumManualScheduleMinutes(for: focus)
+                    ForEach(Array(stride(from: ScheduleViewModel.blockMinutes, through: maximum,
                                          by: ScheduleViewModel.blockMinutes)), id: \.self) { value in
                         Text("\(value) min").tag(value)
                     }
@@ -1727,7 +1741,7 @@ struct FocusManagerView: View {
                             }
                         } else if !focus.completions.isEmpty {
                             Section("Historial") {
-                                ForEach(focus.completions.reversed(), id: \.day) { completion in
+                                ForEach(focus.completions.reversed(), id: \.self) { completion in
                                     HStack {
                                         Text(completion.day, style: .date)
                                         Spacer()

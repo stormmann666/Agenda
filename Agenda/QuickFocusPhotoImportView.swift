@@ -54,7 +54,7 @@ struct QuickFocusPhotoImportView: View {
                             .foregroundStyle(.red)
                     }
                 } footer: {
-                    Text("Escribe una tarea por línea. Si termina en «siempre», se repetirá cada día.")
+                    Text("Escribe una tarea por línea. «Revisar facturas 180 min» guarda un objetivo total de 180 minutos. Añade «siempre» al final para repetirla cada día.")
                 }
 
                 Section {

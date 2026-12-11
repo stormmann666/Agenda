@@ -395,6 +395,76 @@ final class ScheduleViewModelTests: XCTestCase {
         XCTAssertEqual(reloaded.focuses.map(\.kind), [.once, .once, .daily, .once, .once])
     }
 
+    func testImportedQuickFocusKeepsItsDurationAfterReload() throws {
+        let suite = "QuickFocusDuration-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let viewModel = ScheduleViewModel(defaults: defaults, focusService: nil, categoryService: CategoryServiceStub())
+        viewModel.importQuickFocuses(from: """
+        Llamar al proveedor 45 min
+        Revisar la caja 30 minutos (SIEMPRE).
+        Guardar el recibo
+        Leer 17 min
+        """)
+
+        let reloaded = ScheduleViewModel(defaults: defaults, focusService: nil, categoryService: CategoryServiceStub())
+        XCTAssertEqual(reloaded.focuses.map(\.name), ["Llamar al proveedor", "Revisar la caja", "Guardar el recibo", "Leer"])
+        XCTAssertEqual(reloaded.focuses.map(\.kind), [.once, .daily, .once, .once])
+        XCTAssertEqual(reloaded.focuses.map(\.expectedMinutes), [45, 30, nil, 17])
+        XCTAssertEqual(reloaded.focuses.map { reloaded.preferredManualScheduleMinutes(for: $0) }, [45, 30, 20, 20])
+
+        reloaded.tasks = []
+        let focus = try XCTUnwrap(reloaded.focuses.first)
+        let task = try XCTUnwrap(reloaded.scheduleFocusAtCurrentTime(focus, referenceDate: reloaded.dayStart))
+        XCTAssertEqual(task.focusID, focus.id)
+        XCTAssertEqual(task.duration * ScheduleViewModel.blockMinutes, 45)
+    }
+
+    func testImportedQuickFocusAccumulatesSessionsAcrossDaysUntilItReachesItsTarget() throws {
+        let suite = "QuickFocusSessions-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let viewModel = ScheduleViewModel(defaults: defaults, focusService: nil, categoryService: CategoryServiceStub())
+        viewModel.tasks = []
+        viewModel.importQuickFocuses(from: "Revisar facturas 180min")
+        let focus = try XCTUnwrap(viewModel.focuses.first)
+        XCTAssertEqual(focus.name, "Revisar facturas")
+        XCTAssertEqual(focus.kind, .once)
+        XCTAssertEqual(focus.expectedMinutes, 180)
+        XCTAssertEqual(viewModel.preferredManualScheduleMinutes(for: focus), 20)
+
+        let first = try XCTUnwrap(viewModel.scheduleFocusAtCurrentTime(focus, minutes: 90, referenceDate: viewModel.dayStart))
+        XCTAssertNil(viewModel.scheduleFocusAtCurrentTime(focus, minutes: 90, referenceDate: viewModel.dayStart))
+        viewModel.toggleCompletion(for: first)
+        XCTAssertEqual(viewModel.pendingQuickFocuses.map(\.id), [focus.id])
+        XCTAssertTrue(viewModel.completedQuickFocusesToday.isEmpty)
+        viewModel.endCurrentDay()
+
+        let reloaded = ScheduleViewModel(defaults: defaults, focusService: nil, categoryService: CategoryServiceStub())
+        let saved = try XCTUnwrap(reloaded.focus(with: focus.id))
+        XCTAssertEqual(reloaded.completedQuickFocusMinutes(for: saved), 90)
+        let start = reloaded.dayStart
+        let second = try XCTUnwrap(reloaded.scheduleFocusAtCurrentTime(saved, minutes: 75, referenceDate: start))
+        reloaded.toggleCompletion(for: second)
+        let inProgress = try XCTUnwrap(reloaded.focus(with: focus.id))
+        XCTAssertEqual(reloaded.preferredManualScheduleMinutes(for: inProgress), 15)
+        XCTAssertEqual(reloaded.maximumManualScheduleMinutes(for: inProgress), 15)
+        XCTAssertNil(reloaded.scheduleFocusAtCurrentTime(inProgress, minutes: 20, referenceDate: start))
+
+        let plan = reloaded.proposeFocusSchedule(from: start)
+        XCTAssertEqual(plan.map(\.duration), [3])
+        XCTAssertTrue(reloaded.applyFocusSchedule(plan, from: start))
+        let last = try XCTUnwrap(reloaded.pendingQuickFocusTask(for: inProgress))
+        reloaded.toggleCompletion(for: last)
+        XCTAssertTrue(reloaded.pendingQuickFocuses.isEmpty)
+        let completed = try XCTUnwrap(reloaded.completedQuickFocusesToday.first)
+        XCTAssertEqual(reloaded.completedQuickFocusMinutes(for: completed), 180)
+
+        reloaded.toggleQuickFocus(completed)
+        let reopened = try XCTUnwrap(reloaded.pendingQuickFocuses.first)
+        XCTAssertEqual(reloaded.completedQuickFocusMinutes(for: reopened), 165)
+    }
+
     func testOneTimeQuickFocusUsesOneBoxAndCanBeReopened() throws {
         let (viewModel, cleanup) = makeViewModel(tasks: [])
         defer { cleanup() }
